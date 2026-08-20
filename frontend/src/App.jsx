@@ -173,7 +173,10 @@ export default function App() {
     setResetting(true);
     setError(null);
     try {
-      const response = await fetch("/demo/reset", { method: "POST" });
+      const response = await fetch("/demo/reset", {
+        method: "POST",
+        headers: { "X-Webhook-Token": WEBHOOK_TOKEN },
+      });
       if (!response.ok) throw new Error(`reset HTTP ${response.status}`);
       showToast("Demo data reset to the original seeded state.");
       await load();

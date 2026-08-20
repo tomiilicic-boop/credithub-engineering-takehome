@@ -11,6 +11,7 @@
 - Zero and negative amounts are rejected before loan arithmetic.
 - Money arithmetic is rounded to two decimal places around the inherited `Float` columns. A production system should use integer minor units or `Decimal` instead.
 - The admin view separates normal operations from reconciliation health, groups rejected payments by reason, and shows the audit timeline.
+- The destructive `POST /demo/reset` route is disabled by default, requires the webhook token, and is enabled only by `DEMO_RESET_ENABLED=true` in the local launcher.
 
 ## Concurrency and data integrity
 
@@ -34,6 +35,7 @@ The index is created for new databases by SQLAlchemy metadata. A production roll
 - Missing webhook token
 - Audit record creation
 - Database enforcement for duplicate applied references
+- Demo reset disabled without an explicit development flag
 
 ## Before shipping to a real lender
 
@@ -41,6 +43,7 @@ The index is created for new databases by SQLAlchemy metadata. A production roll
 - Replace `Float` money columns with integer minor units or fixed-precision numeric columns, including a migration for existing data.
 - Move the webhook secret out of source code and use provider signature verification with replay protection and secret rotation.
 - Add authentication and authorization for the admin panel and audit endpoint.
+- Keep `POST /demo/reset` disabled outside local development; it deletes all demo data.
 - Add provider event timestamps, signature metadata, settlement/reversal handling, refund handling, and a durable unmatched-payment workflow.
 - Define whether an overpayment should be refunded, held as borrower credit, or manually reviewed.
 - Add observability: structured logs, metrics, alerts, correlation IDs, and dead-letter/retry handling.

@@ -158,3 +158,9 @@ def test_webhook_requires_a_valid_token(client):
 
 def test_feed_endpoint_lists_events(client):
     assert client.get("/payment-events").status_code == 200
+
+
+def test_demo_reset_is_disabled_without_explicit_dev_flag(client):
+    response = client.post("/demo/reset", headers=TOK)
+
+    assert response.status_code == 404

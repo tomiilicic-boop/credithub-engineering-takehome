@@ -94,7 +94,7 @@ def list_payment_events(db=Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 @router.post("/webhooks/payments")
-def receive_payment(body: PaymentIn, db=Depends(get_db), token: str = Depends(require_webhook_token)):
+def receive_payment(body: PaymentIn, db=Depends(get_db), _token: str = Depends(require_webhook_token)):
     """Record an incoming payment and reconcile it immediately.
 
     Behaviour:
