@@ -15,9 +15,10 @@ These fail against the stub — make them pass, then add your own.
 """
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.db import SessionLocal
-from app.models import Loan
+from app.models import Loan, PaymentEvent, PaymentStatus
 
 TOK = {"X-Webhook-Token": "dev-webhook-secret"}
 
@@ -105,6 +106,20 @@ def test_duplicate_external_ref_is_rejected(client):
     r = client.post("/webhooks/payments", json=_pay("R-1", 1, 20000), headers=TOK)  # redelivery
     assert r.json()["event"]["status"] == "rejected"
     assert client.get("/loans/1").json()["outstanding"] == 36000  # applied once only
+
+
+def test_database_blocks_two_applied_events_with_same_external_ref(client):
+    db = SessionLocal()
+    db.add_all([
+        PaymentEvent(external_ref="R-db-duplicate", loan_id=1, amount=100, status=PaymentStatus.applied),
+        PaymentEvent(external_ref="R-db-duplicate", loan_id=1, amount=100, status=PaymentStatus.applied),
+    ])
+
+    with pytest.raises(IntegrityError):
+        db.commit()
+
+    db.rollback()
+    db.close()
 
 
 def test_payment_for_cancelled_loan_is_rejected(client):

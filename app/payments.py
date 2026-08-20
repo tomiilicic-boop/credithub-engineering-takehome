@@ -12,6 +12,7 @@ this webhook — exactly as a real gateway/rail would. There is no separate
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import update
 
 from .db import get_db
 from .models import PaymentEvent, PaymentStatus, Repayment, Loan, LoanStatus
@@ -193,13 +194,43 @@ def receive_payment(body: PaymentIn, db=Depends(get_db), token: str = Depends(re
     )
     db.add(repayment)
 
-    # Update loan balance — round to guard against float drift
-    loan.total_paid = round(loan.total_paid + amount, 2)
+    # Update the balance with compare-and-set semantics. This protects SQLite,
+    # where FOR UPDATE is ignored, from silently losing a concurrent payment.
+    original_total_paid = round(loan.total_paid, 2)
+    new_total_paid = round(original_total_paid + amount, 2)
 
     # Close loan when fully repaid (epsilon handles residual float error)
-    new_outstanding = round(loan.total_repayable - loan.total_paid, 2)
-    if new_outstanding <= 0 or abs(new_outstanding) < 0.01:
-        loan.status = LoanStatus.paid_off
+    new_outstanding = round(loan.total_repayable - new_total_paid, 2)
+    new_status = LoanStatus.paid_off if new_outstanding <= 0 or abs(new_outstanding) < 0.01 else LoanStatus.active
+    balance_update = db.execute(
+        update(Loan)
+        .where(
+            Loan.id == loan.id,
+            Loan.status == LoanStatus.active,
+            Loan.total_paid == original_total_paid,
+        )
+        .values(total_paid=new_total_paid, status=new_status)
+    )
+
+    if balance_update.rowcount != 1:
+        db.rollback()
+        current_loan = db.get(Loan, body.loan_id)
+        if current_loan is not None:
+            applied_after_race = db.query(PaymentEvent).filter(
+                PaymentEvent.external_ref == body.external_ref,
+                PaymentEvent.status == PaymentStatus.applied,
+            ).first()
+            if applied_after_race:
+                return _reject(db, body, "duplicate external_ref: already applied", current_loan)
+            if current_loan.status != LoanStatus.active:
+                return _reject(db, body, f"loan not active ({current_loan.status.value})", current_loan)
+            return _reject(db, body, "concurrent loan update; retry payment", current_loan)
+        return _reject(db, body, "loan not found")
+
+    # Keep the in-memory object aligned with the compare-and-set update for the
+    # response and audit detail below.
+    loan.total_paid = new_total_paid
+    loan.status = new_status
 
     # Audit — inside the same transaction (record_audit does NOT commit)
     record_audit(

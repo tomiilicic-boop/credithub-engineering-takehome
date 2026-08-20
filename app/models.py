@@ -12,7 +12,7 @@ and ticking the event off — is the candidate's task.
 import enum
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Enum, Float, ForeignKey, Integer, String  # type: ignore[import]
+from sqlalchemy import Column, DateTime, Enum, Float, ForeignKey, Index, Integer, String  # type: ignore[import]
 
 from .db import Base
 
@@ -74,6 +74,15 @@ class PaymentEvent(Base):
     reason = Column(String, nullable=True)  # why it was rejected, if it was
     received_at = Column(DateTime, default=_utcnow)
     processed_at = Column(DateTime, nullable=True)
+
+
+Index(
+    "uq_payment_events_applied_external_ref",
+    PaymentEvent.external_ref,
+    unique=True,
+    sqlite_where=PaymentEvent.status == PaymentStatus.applied,
+    postgresql_where=PaymentEvent.status == PaymentStatus.applied,
+)
 
 
 class Repayment(Base):

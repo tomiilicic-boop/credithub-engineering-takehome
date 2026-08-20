@@ -14,9 +14,9 @@
 
 ## Concurrency and data integrity
 
-The webhook uses `SELECT FOR UPDATE` when loading the loan and rechecks duplicate references after acquiring the loan lock. This serializes concurrent reconciliation attempts on PostgreSQL. The exercise uses SQLite, where locking behavior is more limited and effectively single-writer; production should run this flow on PostgreSQL and add a database-backed idempotency constraint or equivalent locking strategy.
+The webhook uses `SELECT FOR UPDATE` when loading the loan and rechecks duplicate references after acquiring the loan lock. It also uses a partial unique index so only one event with a given `external_ref` can be `applied`; rejected arrivals remain recordable. The balance update uses compare-and-set semantics (`id`, active status, and previously observed `total_paid`) so SQLite, where `FOR UPDATE` is ignored, cannot silently overwrite a concurrent payment. A failed compare-and-set is recorded as a retryable rejection or duplicate after rechecking the current state.
 
-The current `external_ref` column remains non-unique so duplicate arrivals can be recorded as rejected events. A production design should enforce uniqueness for successfully applied idempotency keys at the database level, with a transaction-safe conflict-handling path.
+The index is created for new databases by SQLAlchemy metadata. A production rollout needs a migration that adds it safely after cleaning any existing duplicate applied references.
 
 ## Edge cases covered
 
@@ -33,10 +33,11 @@ The current `external_ref` column remains non-unique so duplicate arrivals can b
 - Fractional currency arithmetic
 - Missing webhook token
 - Audit record creation
+- Database enforcement for duplicate applied references
 
 ## Before shipping to a real lender
 
-- Replace SQLite with PostgreSQL and test true concurrent requests against the production isolation level.
+- Replace SQLite with PostgreSQL and test true concurrent requests against the production isolation level and migration path.
 - Replace `Float` money columns with integer minor units or fixed-precision numeric columns, including a migration for existing data.
 - Move the webhook secret out of source code and use provider signature verification with replay protection and secret rotation.
 - Add authentication and authorization for the admin panel and audit endpoint.
