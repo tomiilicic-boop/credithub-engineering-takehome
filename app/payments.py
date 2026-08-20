@@ -13,6 +13,7 @@ this webhook — exactly as a real gateway/rail would. There is no separate
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import update
+from decimal import Decimal, ROUND_HALF_UP
 
 from .db import get_db
 from .models import PaymentEvent, PaymentStatus, Repayment, Loan, LoanStatus
@@ -28,6 +29,15 @@ class PaymentIn(BaseModel):
     loan_id: int
     amount: float
     channel: str = "paystack"
+
+
+def _to_kobo(amount: float) -> int:
+    """Convert a JSON money amount to exact integer minor units."""
+    return int((Decimal(str(amount)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _from_kobo(amount_kobo: int) -> float:
+    return float(Decimal(amount_kobo) / 100)
 
 
 def _event_out(e: PaymentEvent) -> dict:
@@ -111,10 +121,11 @@ def receive_payment(body: PaymentIn, db=Depends(get_db), _token: str = Depends(r
     it gives true row-level serialisation.
     """
     now = datetime.now(timezone.utc)
+    amount_kobo = _to_kobo(body.amount)
 
     # Amounts must represent an actual payment. Record invalid arrivals for
     # operational visibility, but never allow them into loan arithmetic.
-    if body.amount <= 0:
+    if amount_kobo <= 0:
         return _reject(db, body, "amount must be greater than zero")
 
     # ------------------------------------------------------------------
@@ -163,13 +174,13 @@ def receive_payment(body: PaymentIn, db=Depends(get_db), _token: str = Depends(r
     #    rail reported creates a reconciliation discrepancy. Better to
     #    reject and let the borrower or operator re-initiate correctly.
     # ------------------------------------------------------------------
-    outstanding = loan.outstanding  # already rounded in model property
-    amount = round(body.amount, 2)
+    outstanding_kobo = _to_kobo(loan.total_repayable) - _to_kobo(loan.total_paid)
+    amount = _from_kobo(amount_kobo)
 
-    if amount > outstanding:
+    if amount_kobo > outstanding_kobo:
         return _reject(
             db, body,
-            f"overpayment: amount {amount} exceeds outstanding {outstanding}",
+            f"overpayment: amount {amount} exceeds outstanding {_from_kobo(outstanding_kobo)}",
             loan,
         )
 
@@ -196,12 +207,12 @@ def receive_payment(body: PaymentIn, db=Depends(get_db), _token: str = Depends(r
 
     # Update the balance with compare-and-set semantics. This protects SQLite,
     # where FOR UPDATE is ignored, from silently losing a concurrent payment.
-    original_total_paid = round(loan.total_paid, 2)
-    new_total_paid = round(original_total_paid + amount, 2)
+    original_total_paid = _from_kobo(_to_kobo(loan.total_paid))
+    new_total_paid = _from_kobo(_to_kobo(original_total_paid) + amount_kobo)
 
     # Close loan when fully repaid (epsilon handles residual float error)
-    new_outstanding = round(loan.total_repayable - new_total_paid, 2)
-    new_status = LoanStatus.paid_off if new_outstanding <= 0 or abs(new_outstanding) < 0.01 else LoanStatus.active
+    new_outstanding_kobo = _to_kobo(loan.total_repayable) - _to_kobo(new_total_paid)
+    new_status = LoanStatus.paid_off if new_outstanding_kobo <= 0 else LoanStatus.active
     balance_update = db.execute(
         update(Loan)
         .where(

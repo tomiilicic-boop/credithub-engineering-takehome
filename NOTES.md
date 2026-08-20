@@ -10,6 +10,8 @@
 - Successful payments create a `Repayment`, update `total_paid`, close the loan at payoff, and create an audit entry in one transaction.
 - Zero and negative amounts are rejected before loan arithmetic.
 - Money arithmetic is rounded to two decimal places around the inherited `Float` columns. A production system should use integer minor units or `Decimal` instead.
+- Reconciliation decisions now convert request and loan amounts to exact integer kobo with `Decimal` at the boundary; the inherited Float columns remain a documented migration concern.
+- Webhook authentication accepts the local shared token for the simulator and provider-style HMAC-SHA256 signatures with a five-minute timestamp window.
 - The admin view separates normal operations from reconciliation health, groups rejected payments by reason, and shows the audit timeline.
 - The destructive `POST /demo/reset` route is disabled by default, requires the webhook token, and is enabled only by `DEMO_RESET_ENABLED=true` in the local launcher.
 
@@ -33,6 +35,8 @@ The index is created for new databases by SQLAlchemy metadata. A production roll
 - Negative amount
 - Fractional currency arithmetic
 - Missing webhook token
+- Fresh HMAC webhook signature
+- Expired HMAC webhook signature
 - Audit record creation
 - Database enforcement for duplicate applied references
 - Demo reset disabled without an explicit development flag
@@ -41,7 +45,7 @@ The index is created for new databases by SQLAlchemy metadata. A production roll
 
 - Replace SQLite with PostgreSQL and test true concurrent requests against the production isolation level and migration path.
 - Replace `Float` money columns with integer minor units or fixed-precision numeric columns, including a migration for existing data.
-- Move the webhook secret out of source code and use provider signature verification with replay protection and secret rotation.
+- Move both webhook secrets out of source code and rotate them through managed configuration. HMAC replay protection is implemented for the exercise, but provider-specific signing formats and key rotation still need integration.
 - Add authentication and authorization for the admin panel and audit endpoint.
 - Keep `POST /demo/reset` disabled outside local development; it deletes all demo data.
 - Add provider event timestamps, signature metadata, settlement/reversal handling, refund handling, and a durable unmatched-payment workflow.

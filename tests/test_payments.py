@@ -15,10 +15,14 @@ These fail against the stub — make them pass, then add your own.
 """
 
 import pytest
+import hashlib
+import hmac
+import time
 from sqlalchemy.exc import IntegrityError
 
 from app.db import SessionLocal
 from app.models import Loan, PaymentEvent, PaymentStatus
+from app.auth import WEBHOOK_SIGNING_SECRET
 
 TOK = {"X-Webhook-Token": "dev-webhook-secret"}
 
@@ -154,13 +158,56 @@ def test_webhook_requires_a_valid_token(client):
     assert r.status_code == 401
 
 
+def test_webhook_accepts_a_fresh_hmac_signature(client):
+    timestamp = str(int(time.time()))
+    payload = _pay("R-signature", 1, 100)
+    import json
+    raw_body = json.dumps(payload, separators=(",", ":")).encode()
+    signature = hmac.new(
+        WEBHOOK_SIGNING_SECRET.encode(),
+        f"{timestamp}.".encode() + raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    response = client.post(
+        "/webhooks/payments",
+        content=raw_body,
+        headers={"X-Webhook-Timestamp": timestamp, "X-Webhook-Signature": signature},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["event"]["status"] == "applied"
+
+
+def test_webhook_rejects_an_expired_hmac_signature(client):
+    timestamp = str(int(time.time()) - 301)
+    payload = _pay("R-expired-signature", 1, 100)
+    import json
+    raw_body = json.dumps(payload, separators=(",", ":")).encode()
+    signature = hmac.new(
+        WEBHOOK_SIGNING_SECRET.encode(),
+        f"{timestamp}.".encode() + raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+
+    response = client.post(
+        "/webhooks/payments",
+        content=raw_body,
+        headers={"X-Webhook-Timestamp": timestamp, "X-Webhook-Signature": signature},
+    )
+
+    assert response.status_code == 401
+
+
 # --- provided endpoint (this already passes) ---
 
 def test_feed_endpoint_lists_events(client):
     assert client.get("/payment-events").status_code == 200
 
 
-def test_demo_reset_is_disabled_without_explicit_dev_flag(client):
+def test_demo_reset_is_disabled_without_explicit_dev_flag(client, monkeypatch):
+    import app.seed
+    monkeypatch.setattr(app.seed, "DEMO_RESET_ENABLED", False)
     response = client.post("/demo/reset", headers=TOK)
 
     assert response.status_code == 404
