@@ -7,13 +7,25 @@ so the feed isn't empty on first load. New payments arrive via the webhook (the
 "Simulate incoming payment" button).
 """
 
-from .db import Base, SessionLocal, engine
-from .models import Loan, LoanStatus, PaymentEvent, PaymentStatus
+from fastapi import APIRouter
+
+try:
+    from .db import Base, SessionLocal, engine
+    from .models import AuditLog, Loan, LoanStatus, PaymentEvent, PaymentStatus
+except Exception:
+    # Allow running this file directly (e.g. `python app/seed.py`) as well as
+    # running as a package module (`python -m app.seed`). Direct script mode
+    # may not support relative imports, so fall back to absolute imports.
+    from db import Base, SessionLocal, engine
+    from models import AuditLog, Loan, LoanStatus, PaymentEvent, PaymentStatus
+
+router = APIRouter()
 
 
 def seed() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
+    db.query(AuditLog).delete()
     db.query(PaymentEvent).delete()
     db.query(Loan).delete()
 
@@ -38,6 +50,13 @@ def seed() -> None:
     db.commit()
     print(f"seeded {len(loans)} loans and {len(events)} historical payment events")
     db.close()
+
+
+@router.post("/demo/reset")
+def reset_demo():
+    """Reset local demo data to the canonical seeded dataset."""
+    seed()
+    return {"status": "ok", "message": "demo data reset"}
 
 
 if __name__ == "__main__":
