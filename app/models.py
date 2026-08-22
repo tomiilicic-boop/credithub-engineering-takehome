@@ -12,8 +12,7 @@ and ticking the event off — is the candidate's task.
 import enum
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Enum, Float, ForeignKey, Integer, String
-from sqlalchemy.orm import relationship
+from sqlalchemy import Column, DateTime, Enum, Float, ForeignKey, Index, Integer, String  # type: ignore[import]
 
 from .db import Base
 
@@ -50,7 +49,9 @@ class Loan(Base):
 
     @property
     def outstanding(self) -> float:
-        return self.total_repayable - self.total_paid
+        # Round to 2 dp to compensate for Float storage — production should
+        # migrate to Decimal / integer-cents to eliminate this entirely.
+        return round(self.total_repayable - self.total_paid, 2)
 
 
 class PaymentEvent(Base):
@@ -73,6 +74,15 @@ class PaymentEvent(Base):
     reason = Column(String, nullable=True)  # why it was rejected, if it was
     received_at = Column(DateTime, default=_utcnow)
     processed_at = Column(DateTime, nullable=True)
+
+
+Index(
+    "uq_payment_events_applied_external_ref",
+    PaymentEvent.external_ref,
+    unique=True,
+    sqlite_where=PaymentEvent.status == PaymentStatus.applied,
+    postgresql_where=PaymentEvent.status == PaymentStatus.applied,
+)
 
 
 class Repayment(Base):

@@ -7,13 +7,30 @@ so the feed isn't empty on first load. New payments arrive via the webhook (the
 "Simulate incoming payment" button).
 """
 
-from .db import Base, SessionLocal, engine
-from .models import Loan, LoanStatus, PaymentEvent, PaymentStatus
+import os
+
+from fastapi import APIRouter, Depends, HTTPException
+
+try:
+    from .auth import require_webhook_token
+    from .db import Base, SessionLocal, engine
+    from .models import AuditLog, Loan, LoanStatus, PaymentEvent, PaymentStatus
+except ImportError:
+    # Allow running this file directly (e.g. `python app/seed.py`) as well as
+    # running as a package module (`python -m app.seed`). Direct script mode
+    # may not support relative imports, so fall back to absolute imports.
+    from auth import require_webhook_token
+    from db import Base, SessionLocal, engine
+    from models import AuditLog, Loan, LoanStatus, PaymentEvent, PaymentStatus
+
+router = APIRouter()
+DEMO_RESET_ENABLED = os.getenv("DEMO_RESET_ENABLED", "false").lower() == "true"
 
 
 def seed() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
+    db.query(AuditLog).delete()
     db.query(PaymentEvent).delete()
     db.query(Loan).delete()
 
@@ -38,6 +55,15 @@ def seed() -> None:
     db.commit()
     print(f"seeded {len(loans)} loans and {len(events)} historical payment events")
     db.close()
+
+
+@router.post("/demo/reset")
+def reset_demo(_token: str = Depends(require_webhook_token)):
+    """Reset local demo data to the canonical seeded dataset."""
+    if not DEMO_RESET_ENABLED:
+        raise HTTPException(status_code=404, detail="demo reset is disabled")
+    seed()
+    return {"status": "ok", "message": "demo data reset"}
 
 
 if __name__ == "__main__":
